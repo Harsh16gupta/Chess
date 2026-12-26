@@ -10,7 +10,7 @@ import { LoginSidebar } from "../components/LoginSidebar";
 import { useAuth } from "../context/AuthContext";
 import { sound } from "../utils/sound";
 import axios from "axios";
-import { stockfishEngine } from "../utils/stockfish";
+import { StockfishEngine } from "../utils/stockfish";
 
 const API_URL = import.meta.env.VITE_API_URL ||
   (import.meta.env.DEV ? "http://localhost:3000" : window.location.origin);
@@ -59,7 +59,8 @@ export default function Game() {
 
   const socket = useSocket(); // WebSocket | null
   const [chess] = useState(() => new Chess());
-  const [board, setBoard] = useState(chess.board());
+  const [board, setBoard] = useState(() => chess.board());
+  const [stockfishEngine] = useState(() => new StockfishEngine());
   const [isMatching, setIsMatching] = useState(false);
 
   const location = useLocation();
@@ -213,9 +214,20 @@ export default function Game() {
     }
   };
 
+  // Retain one worker between turns, but never beyond this game.
+  useEffect(() => {
+    if (!started || !isBotGame) return;
+    return () => stockfishEngine.terminate();
+  }, [started, isBotGame, stockfishEngine]);
+
   // Trigger Stockfish move calculation if it's the bot's turn
   useEffect(() => {
     if (!started || !isBotGame) return;
+
+    if (chess.isGameOver()) {
+      stockfishEngine.terminate();
+      return;
+    }
 
     const isBotTurn = (myColor === "white" && currentTurn === "black") || 
                       (myColor === "black" && currentTurn === "white");
@@ -234,9 +246,6 @@ export default function Game() {
         depth = 12;
         skill = 20;
       }
-
-      await new Promise((r) => setTimeout(r, 600));
-      if (!active) return;
 
       const fen = chess.fen();
       const bestMove = await stockfishEngine.getBestMove(fen, depth, skill);
@@ -263,12 +272,13 @@ export default function Game() {
       }
     };
 
-    makeBotMove();
+    const timer = window.setTimeout(makeBotMove, 600);
 
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [started, isBotGame, currentTurn, myColor, botLevel]);
+  }, [started, isBotGame, currentTurn, myColor, botLevel, chess, stockfishEngine]);
 
   // Set player name from auth context.
   useEffect(() => {
